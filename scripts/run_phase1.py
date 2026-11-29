@@ -35,6 +35,10 @@ def main():
             
         w_df = pd.read_parquet(w_path)
         h4_df = pd.read_parquet(h4_path)
+
+        # Standardize column names to match our internal engine
+        if 'timestamp' in h4_df.columns:
+             h4_df = h4_df.rename(columns={'timestamp': 'timestamp_utc'})
         track = "SUPPLEMENTARY_XAU" if sym == "XAUUSD" else "PRIMARY"
         
         symbols_data[sym] = (w_df, h4_df, track)
