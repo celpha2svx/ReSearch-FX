@@ -14,9 +14,6 @@ dependencies = [
     "pyarrow>=26.0.1",
 ]
 
-[project.scripts]
-research-fx = "research_fx:main"
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -26,5 +23,9 @@ packages = ["src/research_fx"]
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.6.6",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
 ]
