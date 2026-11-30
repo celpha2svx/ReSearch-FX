@@ -7,6 +7,7 @@ import numpy as np
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase2.scaling import scale_features
 from research_fx.phase2.cluster import find_optimal_k, apply_clustering
+from research_fx.phase2.reports import generate_cluster_report
 
 def main():
     parser = argparse.ArgumentParser(description="Run Phase 2 Clustering")
@@ -61,8 +62,13 @@ def main():
     # Save outputs
     final_df.to_parquet(output_dir / "features_clustered.parquet", index=False)
     pd.DataFrame(k_report).to_csv(output_dir / "optimal_k_report.csv", index=False)
+
+    # 4. Generate Reports
+    print("📊 Generating Cluster Reports...")
+    generate_cluster_report(final_df, output_dir)
     
     print(f"\n✅ Phase 2 Complete. Saved to {output_dir}")
+    
 
 if __name__ == "__main__":
     main()
