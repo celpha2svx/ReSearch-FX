@@ -1,13 +1,14 @@
 import pytest
 import pandas as pd
 import numpy as np
-from research_fx.phase2.scaling import scale_features
+import tempfile
+from pathlib import Path
+from research_fx.phase2.scaling import scale_features, FEATURE_COLS
 from research_fx.phase2.cluster import apply_clustering
+from research_fx.phase2.reports import generate_cluster_report
 
 def test_phase2_preserves_targets():
     # Create a mock Phase 1 dataframe
-    from research_fx.phase2.scaling import FEATURE_COLS
-    
     # We need 10 rows (since K-Means needs enough data)
     data = {col: np.random.randn(10) for col in FEATURE_COLS}
     df = pd.DataFrame(data)
@@ -37,3 +38,11 @@ def test_phase2_preserves_targets():
     # Did we get a cluster for every row?
     assert len(clustered) == 10
     assert clustered["cluster_id"].notna().all()
+
+    # --- REPORT CHECK ---
+    # Notice this is now correctly INDENTED inside the test function
+    with tempfile.TemporaryDirectory() as tmpdir:
+        generate_cluster_report(clustered, Path(tmpdir))
+        # Verify the CSVs actually exist
+        assert (Path(tmpdir) / "cluster_distribution.csv").exists()
+        assert (Path(tmpdir) / "cluster_centroids.csv").exists()
