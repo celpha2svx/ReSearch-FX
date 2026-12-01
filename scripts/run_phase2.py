@@ -5,7 +5,7 @@ import numpy as np
 
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase2.scaling import scale_features
-from research_fx.phase2.cluster import apply_pooled_hdbscan, evaluate_clusters
+from research_fx.phase2.cluster import apply_pooled_kmeans, evaluate_clusters
 from research_fx.phase2.reports import generate_cluster_report
 
 def main():
@@ -20,16 +20,15 @@ def main():
     df = pd.read_parquet(input_dir / "features.parquet")
     print(f"Loaded {len(df)} total rows across {df['symbol'].nunique()} symbols.")
     
-    # 1. Scale Pooled (Warm-up drops automatically)
+    # 1. Scale Pooled
     print("Scaling features...")
     scaled_df = scale_features(df)
     print(f"Rows after warm-up drop: {len(scaled_df)}")
     
-    # 2. Pooled HDBSCAN
-    print("Running pooled HDBSCAN...")
-    clustered_df = apply_pooled_hdbscan(scaled_df, min_cluster_size=30, min_samples=5)
-    n_clusters = len(np.unique(clustered_df["cluster_id"])) - (1 if -1 in clustered_df["cluster_id"].values else 0)
-    print(f"Discovered {n_clusters} universal candle styles.")
+    # 2. Pooled K-Means
+    print("Running pooled K-Means search...")
+    clustered_df, best_k, best_sil = apply_pooled_kmeans(scaled_df, k_min=3, k_max=8)
+    print(f"Discovered {best_k} universal candle styles (Silhouette={best_sil:.4f}).")
     
     # 3. Evaluate Gates
     print("Evaluating Phase 2 Gates...")
@@ -48,7 +47,7 @@ def main():
         
     # 4. Save Outputs
     report = pd.DataFrame([{
-        "n_clusters": n_clusters,
+        "n_clusters": best_k,
         "silhouette": metrics["silhouette"],
         "noise_pct": metrics["noise_pct"],
         "max_symbol_dominance": metrics["max_symbol_dominance"],
