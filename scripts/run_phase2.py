@@ -27,7 +27,7 @@ def main():
     
     # 2. Pooled HDBSCAN
     print("Running pooled HDBSCAN...")
-    clustered_df = apply_pooled_hdbscan(scaled_df, min_cluster_size=50)
+    clustered_df = apply_pooled_hdbscan(scaled_df, min_cluster_size=30, min_samples=5)
     n_clusters = len(np.unique(clustered_df["cluster_id"])) - (1 if -1 in clustered_df["cluster_id"].values else 0)
     print(f"Discovered {n_clusters} universal candle styles.")
     
