@@ -1,33 +1,39 @@
 import pandas as pd
 import numpy as np
 from research_fx.phase2.scaling import scale_features, FEATURE_COLS
-from research_fx.phase2.cluster import find_optimal_k, apply_clustering
+from research_fx.phase2.cluster import apply_pooled_hdbscan, evaluate_clusters
 
-def test_clustering():
-    # Create fake data: 10 rows, all features present
-    data = {col: np.random.randn(10) for col in FEATURE_COLS}
-    df = pd.DataFrame(data)
+def test_hdbscan_pooled():
+    rows = []
+    for _ in range(50):
+        # Cluster 0: All features = 2.0
+        c0 = {col: 2.0 for col in FEATURE_COLS}
+        rows.append(c0)
+        
+        # Cluster 1: All features = -2.0
+        c1 = {col: -2.0 for col in FEATURE_COLS}
+        rows.append(c1)
+        
+        # Cluster 2: All features = 0.0
+        c2 = {col: 0.0 for col in FEATURE_COLS}
+        rows.append(c2)
+        
+    df = pd.DataFrame(rows)
+    # Add tiny noise to prevent exact duplicates (which can break some distance metrics)
+    for col in FEATURE_COLS:
+        df[col] += np.random.randn(len(df)) * 0.1
+        
+    df["symbol"] = np.random.choice(["AUDCAD", "EURUSD", "XAUUSD"], 150)
     
-    # 1. Test scaling first (hierarchy requirement)
-    scaled_df = scale_features(df)
+    scaled = scale_features(df)
     
-    # 2. Test finding optimal K
-    # We use a small k_range for the test
-    k_results = find_optimal_k(scaled_df, k_range=range(2, 5))
+    # We pass min_samples=5 to be more forgiving for the small test size
+    clustered = apply_pooled_hdbscan(scaled, min_cluster_size=10, min_samples=5)
     
-    assert len(k_results) == 3
-    assert "inertia" in k_results.columns
-    assert "silhouette" in k_results.columns
+    assert "cluster_id" in clustered.columns
+    assert len(clustered) == 150
     
-    # Inertia should decrease as K increases
-    assert k_results["inertia"].iloc[0] > k_results["inertia"].iloc[1]
-    
-    # 3. Test applying clustering
-    clustered_df = apply_clustering(scaled_df, optimal_k=3)
-    
-    assert "cluster_id" in clustered_df.columns
-    assert len(clustered_df) == 10
-    # Ensure all rows got a cluster
-    assert clustered_df["cluster_id"].notna().all()
-    # Ensure K=3 was respected
-    assert clustered_df["cluster_id"].nunique() == 3
+    metrics = evaluate_clusters(clustered)
+    assert "silhouette" in metrics
+    assert "noise_pct" in metrics
+    assert "max_symbol_dominance" in metrics

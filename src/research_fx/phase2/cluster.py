@@ -1,45 +1,66 @@
 import pandas as pd
 import numpy as np
-from sklearn.cluster import KMeans
+import hdbscan
 from sklearn.metrics import silhouette_score
 from research_fx.phase2.scaling import FEATURE_COLS
 
-def find_optimal_k(df: pd.DataFrame, k_range: range = range(3, 11)) -> pd.DataFrame:
+def apply_pooled_hdbscan(df: pd.DataFrame, min_cluster_size: int = 50, min_samples: int = 10) -> pd.DataFrame:
     """
-    Tests a range of K values and returns inertia and silhouette scores.
-    """
-    scaled_cols = [f"{c}_scaled" for c in FEATURE_COLS]
-    X = df[scaled_cols].to_numpy(dtype=np.float64)
-    
-    results = []
-    for k in k_range:
-        kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
-        labels = kmeans.fit_predict(X)
-        
-        inertia = kmeans.inertia_
-        # Silhouette requires at least 2 clusters and less than n_samples
-        sil_score = silhouette_score(X, labels) if k > 1 else np.nan
-        
-        results.append({
-            "k": k,
-            "inertia": inertia,
-            "silhouette": sil_score
-        })
-        
-    return pd.DataFrame(results)
-
-def apply_clustering(df: pd.DataFrame, optimal_k: int) -> pd.DataFrame:
-    """
-    Applies KMeans with the chosen K and returns the dataframe with a 'cluster_id' column.
+    Applies HDBSCAN on the POOLED dataset to find universal candle styles.
     """
     out = df.copy()
     scaled_cols = [f"{c}_scaled" for c in FEATURE_COLS]
     X = out[scaled_cols].to_numpy(dtype=np.float64)
     
-    kmeans = KMeans(n_clusters=optimal_k, random_state=42, n_init=10)
-    out["cluster_id"] = kmeans.fit_predict(X)
+    # Fit HDBSCAN
+    clusterer = hdbscan.HDBSCAN(
+        min_cluster_size=min_cluster_size,
+        min_samples=min_samples,
+        metric='euclidean',
+        core_dist_n_jobs=-1,
+        prediction_data=True
+    )
+    labels = clusterer.fit_predict(X)
     
-    # Cast to int8 to save memory
-    out["cluster_id"] = out["cluster_id"].astype(np.int8)
+    out["cluster_id"] = labels.astype(np.int8)
+    
+    # Anti-Incongruous Assertions (The Bouncers)
+    assert "HDBSCAN" in str(type(clusterer)), f"WRONG ALGO: {type(clusterer)}"
+    n_clusters = len(np.unique(labels[labels >= 0]))
+    assert n_clusters >= 3, f"Fewer than 3 clusters found (got {n_clusters})"
     
     return out
+
+
+
+def evaluate_clusters(df: pd.DataFrame) -> dict:
+    """Calculates the gates required by the blueprint."""
+    scaled_cols = [f"{c}_scaled" for c in FEATURE_COLS]
+    X = df[scaled_cols].to_numpy(dtype=np.float64)
+    labels = df["cluster_id"].to_numpy()
+    
+    # 1. Silhouette (ignoring noise = -1)
+    mask = labels >= 0
+    if len(np.unique(labels[mask])) > 1:
+        sil = silhouette_score(X[mask], labels[mask])
+    else:
+        sil = 0.0
+        
+    # 2. Noise %
+    noise_pct = (labels == -1).sum() / len(labels)
+    
+    # 3. Max Symbol Dominance
+    # For each cluster, what % is the most common symbol? (Max across clusters)
+    max_dominance = 0.0
+    if mask.any():
+        clustered_df = df[mask]
+        for cid, grp in clustered_df.groupby("cluster_id"):
+            counts = grp["symbol"].value_counts(normalize=True)
+            if len(counts) > 0:
+                max_dominance = max(max_dominance, counts.iloc[0])
+                
+    return {
+        "silhouette": float(sil),
+        "noise_pct": float(noise_pct),
+        "max_symbol_dominance": float(max_dominance)
+    }
