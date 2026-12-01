@@ -3,72 +3,66 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 
-# Imports from our package
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase2.scaling import scale_features
-from research_fx.phase2.cluster import find_optimal_k, apply_clustering
+from research_fx.phase2.cluster import apply_pooled_hdbscan, evaluate_clusters
 from research_fx.phase2.reports import generate_cluster_report
 
 def main():
-    parser = argparse.ArgumentParser(description="Run Phase 2 Clustering")
-    parser.add_argument("--version", type=str, required=True, help="Version tag, e.g., v1.0")
-    parser.add_argument("--k_min", type=int, default=3, help="Minimum K to test")
-    parser.add_argument("--k_max", type=int, default=8, help="Maximum K to test")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--version", type=str, required=True)
     args = parser.parse_args()
 
-    # 1. Setup directories
     input_dir = DIR_FEATURES / args.version
     output_dir = DIR_FEATURES / f"{args.version}_clustered"
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    parquet_path = input_dir / "features.parquet"
-    if not parquet_path.exists():
-        raise FileNotFoundError(f"Missing {parquet_path}. Run Phase 1 first.")
-
-    print(f"🚀 Starting Phase 2 Clustering: {args.version}")
+    df = pd.read_parquet(input_dir / "features.parquet")
+    print(f"Loaded {len(df)} total rows across {df['symbol'].nunique()} symbols.")
     
-    # 2. Load Data
-    df = pd.read_parquet(parquet_path)
-    symbols = df["symbol"].unique()
+    # 1. Scale Pooled (Warm-up drops automatically)
+    print("Scaling features...")
+    scaled_df = scale_features(df)
+    print(f"Rows after warm-up drop: {len(scaled_df)}")
     
-    all_clustered = []
-    k_report = []
+    # 2. Pooled HDBSCAN
+    print("Running pooled HDBSCAN...")
+    clustered_df = apply_pooled_hdbscan(scaled_df, min_cluster_size=50)
+    n_clusters = len(np.unique(clustered_df["cluster_id"])) - (1 if -1 in clustered_df["cluster_id"].values else 0)
+    print(f"Discovered {n_clusters} universal candle styles.")
     
-    for sym in symbols:
-        print(f"\nProcessing {sym}...")
-        sym_df = df[df["symbol"] == sym].copy()
+    # 3. Evaluate Gates
+    print("Evaluating Phase 2 Gates...")
+    metrics = evaluate_clusters(clustered_df)
+    
+    gates_passed = True
+    if metrics["silhouette"] < 0.15:
+        print(f"❌ GATE FAIL: Silhouette {metrics['silhouette']:.3f} < 0.15")
+        gates_passed = False
+    if metrics["noise_pct"] > 0.30:
+        print(f"❌ GATE FAIL: Noise {metrics['noise_pct']:.1%} > 30%")
+        gates_passed = False
+    if metrics["max_symbol_dominance"] > 0.60:
+        print(f"❌ GATE FAIL: Symbol dominance {metrics['max_symbol_dominance']:.1%} > 60%")
+        gates_passed = False
         
-        # A. Scale Features (Drops warm-up NaNs)
-        scaled_df = scale_features(sym_df)
-        
-        # B. Find Optimal K
-        k_results = find_optimal_k(scaled_df, k_range=range(args.k_min, args.k_max + 1))
-        
-        # Choose K with highest Silhouette score
-        best_row = k_results.loc[k_results["silhouette"].idxmax()]
-        optimal_k = int(best_row["k"])
-        best_sil = best_row["silhouette"]
-        
-        print(f"  Optimal K={optimal_k} (Silhouette={best_sil:.3f})")
-        k_report.append({"symbol": sym, "optimal_k": optimal_k, "silhouette": best_sil})
-        
-        # C. Apply Clustering
-        clustered_df = apply_clustering(scaled_df, optimal_k)
-        all_clustered.append(clustered_df)
-
-    # 3. Combine and Save
-    final_df = pd.concat(all_clustered, ignore_index=True)
+    # 4. Save Outputs
+    report = pd.DataFrame([{
+        "n_clusters": n_clusters,
+        "silhouette": metrics["silhouette"],
+        "noise_pct": metrics["noise_pct"],
+        "max_symbol_dominance": metrics["max_symbol_dominance"],
+        "gate_status": "PASS" if gates_passed else "FAIL"
+    }])
+    report.to_csv(output_dir / "phase2_validation.csv", index=False)
     
-    # Save outputs
-    final_df.to_parquet(output_dir / "features_clustered.parquet", index=False)
-    pd.DataFrame(k_report).to_csv(output_dir / "optimal_k_report.csv", index=False)
-
-    # 4. Generate Reports
-    print("📊 Generating Cluster Reports...")
-    generate_cluster_report(final_df, output_dir)
-    
-    print(f"\n✅ Phase 2 Complete. Saved to {output_dir}")
-    
+    if gates_passed:
+        clustered_df.to_parquet(output_dir / "features_clustered.parquet", index=False)
+        generate_cluster_report(clustered_df, output_dir)
+        print(f"✅ ALL GATES PASSED. Saved to {output_dir}")
+    else:
+        print(f"🛑 GATES FAILED. See phase2_validation.csv. Halting before save.")
+        raise RuntimeError("Phase 2 gates failed. Do not proceed to Phase 3.")
 
 if __name__ == "__main__":
     main()
