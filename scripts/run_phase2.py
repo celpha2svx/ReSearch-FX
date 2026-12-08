@@ -5,7 +5,7 @@ import numpy as np
 
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase2.scaling import scale_features, apply_pca
-from research_fx.phase2.cluster import apply_pooled_hdbscan, evaluate_clusters
+from research_fx.phase2.cluster import apply_pooled_gmm, evaluate_clusters
 from research_fx.phase2.reports import generate_cluster_report, generate_truth_report
 
 def main():
@@ -17,19 +17,19 @@ def main():
     output_dir = DIR_FEATURES / f"{args.version}_clustered"
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    print(f"🚀 Starting Phase 2 (PCA + HDBSCAN) for {args.version}")
+    print(f"🚀 Starting Phase 2 (PCA + GMM) for {args.version}")
     df = pd.read_parquet(input_dir / "features.parquet")
     
     # 1. Scale Pooled
     scaled_df = scale_features(df)
     
     # 2. PCA Reduction
-    n_components = 6 # Squash 22 dimensions into 6
+    n_components = 6
     pca_df, _ = apply_pca(scaled_df, n_components=n_components)
     
-    # 3. Pooled HDBSCAN (on PCA space)
-    print("Running pooled HDBSCAN on PCA space...")
-    clustered_df, n_clusters, sil = apply_pooled_hdbscan(pca_df, n_components=n_components, min_cluster_size=30, min_samples=5)
+    # 3. Pooled GMM (on PCA space)
+    print("Running pooled GMM on PCA space...")
+    clustered_df, n_clusters, sil = apply_pooled_gmm(pca_df, n_components=n_components, k_min=3, k_max=8)
     
     # 4. Generate Truth Log
     generate_truth_report(clustered_df, n_clusters, sil, output_dir)
@@ -39,10 +39,13 @@ def main():
     
     gates_passed = True
     if metrics["silhouette"] < 0.15:
+        print(f"❌ GATE FAIL: Silhouette {metrics['silhouette']:.3f} < 0.15")
         gates_passed = False
-    if metrics["noise_pct"] > 0.60 or metrics["noise_pct"] < 0.02:
+    if metrics["noise_pct"] > 0.40:
+        print(f"❌ GATE FAIL: Ambiguity {metrics['noise_pct']:.1%} > 40%")
         gates_passed = False
     if metrics["max_symbol_dominance"] > 0.60:
+        print(f"❌ GATE FAIL: Symbol dominance {metrics['max_symbol_dominance']:.1%} > 60%")
         gates_passed = False
         
     # 6. Save Outputs

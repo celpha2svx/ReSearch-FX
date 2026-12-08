@@ -1,42 +1,52 @@
 import pandas as pd
 import numpy as np
-import hdbscan
+from sklearn.mixture import GaussianMixture
 from sklearn.metrics import silhouette_score
 from research_fx.phase2.scaling import FEATURE_COLS
 
-def apply_pooled_hdbscan(df: pd.DataFrame, n_components: int = 6, min_cluster_size: int = 30, min_samples: int = 5) -> tuple[pd.DataFrame, int, float]:
+def apply_pooled_gmm(df: pd.DataFrame, n_components: int = 6, k_min: int = 3, k_max: int = 8) -> tuple[pd.DataFrame, int, float]:
+    """
+    Applies GMM on the PCA space. Uses BIC to find the best K.
+    """
     out = df.copy()
-    
-    # WE USE THE PCA COLUMNS NOW, NOT THE RAW 22 SCALED FEATURES
     pca_cols = [f"pca_{i}" for i in range(n_components)]
     X = out[pca_cols].to_numpy(dtype=np.float64)
     
-    model = hdbscan.HDBSCAN(
-        min_cluster_size=min_cluster_size,
-        min_samples=min_samples,
-        metric='euclidean',
-        core_dist_n_jobs=-1,
-        prediction_data=True
-    )
-    labels = model.fit_predict(X)
+    # Guard: Confirm we are working with pooled data
+    assert len(X) > 8000, f"Sample size {len(X)} too small — pooled should be ~8600"
     
-    # Guards
-    assert "HDBSCAN" in str(type(model)), f"WRONG ALGO: {type(model).__name__}"
-    assert len(X) > 8000, f"Sample size {len(X)} too small"
+    best_k = k_min
+    best_bic = np.inf
+    best_model = None
     
-    noise_pct = (labels == -1).mean()
-    assert 0.02 <= noise_pct <= 0.60, f"noise_pct={noise_pct:.3f} outside 2-60%" # Loosened to 60% per feedback
+    # 1. Find best K via BIC (Lower is better)
+    for k in range(k_min, k_max + 1):
+        gmm = GaussianMixture(n_components=k, random_state=42, covariance_type='full', n_init=3)
+        gmm.fit(X)
+        bic = gmm.bic(X)
+        print(f"  Tested K={k}, BIC={bic:.1f}")
+        
+        if bic < best_bic:
+            best_bic = bic
+            best_k = k
+            best_model = gmm
+            
+    # 2. Predict probabilities and assign labels
+    probs = best_model.predict_proba(X)
+    max_probs = probs.max(axis=1)
+    labels = probs.argmax(axis=1).astype(np.int8)
     
+    # 3. Apply Ambiguity Threshold (Our "Noise" equivalent)
+    # If the model is less than 60% sure, we call it ambiguous (-1)
+    labels[max_probs < 0.60] = -1
+    out["cluster_id"] = labels
+    
+    # 4. Guards
+    assert "GaussianMixture" in str(type(best_model)), f"WRONG ALGO: {type(best_model).__name__}"
     n_clusters = len(np.unique(labels[labels >= 0]))
     assert n_clusters >= 3, f"Fewer than 3 clusters found (got {n_clusters})"
     
-    # Max dominance
-    for cid in np.unique(labels[labels >= 0]):
-        prop = (out.loc[labels == cid, "symbol"].value_counts(normalize=True)).max()
-        assert prop < 0.60, f"Cluster {cid} dominated by {prop:.2f}"
-        
-    out["cluster_id"] = labels.astype(np.int8)
-    
+    # 5. Calculate silhouette on non-noise points
     mask = labels >= 0
     if len(np.unique(labels[mask])) > 1:
         sil = silhouette_score(X[mask], labels[mask])
