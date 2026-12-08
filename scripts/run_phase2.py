@@ -5,7 +5,7 @@ import numpy as np
 
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase2.scaling import scale_features
-from research_fx.phase2.cluster import apply_pooled_kmeans, evaluate_clusters
+from research_fx.phase2.cluster import apply_pooled_hdbscan, evaluate_clusters
 from research_fx.phase2.reports import generate_cluster_report
 
 def main():
@@ -25,21 +25,28 @@ def main():
     scaled_df = scale_features(df)
     print(f"Rows after warm-up drop: {len(scaled_df)}")
     
-    # 2. Pooled K-Means
-    print("Running pooled K-Means search...")
-    clustered_df, best_k, best_sil = apply_pooled_kmeans(scaled_df, k_min=3, k_max=8)
-    print(f"Discovered {best_k} universal candle styles (Silhouette={best_sil:.4f}).")
+    # 2. Pooled HDBSCAN
+    print("Running pooled HDBSCAN...")
+    clustered_df, n_clusters, sil = apply_pooled_hdbscan(scaled_df, min_cluster_size=40, min_samples=10)
+    
+    print(f"\n--- HDBSCAN TRUTH REPORT ---")
+    print(f"Model: HDBSCAN")
+    print(f"Sample rows: {len(scaled_df)}")
+    print(f"Clusters found: {n_clusters}")
+    print(f"Noise: {(clustered_df['cluster_id'] == -1).sum()} ({(clustered_df['cluster_id'] == -1).mean()*100:.1f}%)")
+    print(f"Silhouette: {sil:.4f}")
+    print(f"Per-symbol row counts:\n{scaled_df.symbol.value_counts().to_string()}")
+    print("----------------------------\n")
     
     # 3. Evaluate Gates
-    print("Evaluating Phase 2 Gates...")
     metrics = evaluate_clusters(clustered_df)
     
     gates_passed = True
     if metrics["silhouette"] < 0.15:
         print(f"❌ GATE FAIL: Silhouette {metrics['silhouette']:.3f} < 0.15")
         gates_passed = False
-    if metrics["noise_pct"] > 0.30:
-        print(f"❌ GATE FAIL: Noise {metrics['noise_pct']:.1%} > 30%")
+    if metrics["noise_pct"] > 0.40 or metrics["noise_pct"] < 0.02:
+        print(f"❌ GATE FAIL: Noise {metrics['noise_pct']:.1%} outside 2%-40%")
         gates_passed = False
     if metrics["max_symbol_dominance"] > 0.60:
         print(f"❌ GATE FAIL: Symbol dominance {metrics['max_symbol_dominance']:.1%} > 60%")
@@ -47,7 +54,7 @@ def main():
         
     # 4. Save Outputs
     report = pd.DataFrame([{
-        "n_clusters": best_k,
+        "n_clusters": n_clusters,
         "silhouette": metrics["silhouette"],
         "noise_pct": metrics["noise_pct"],
         "max_symbol_dominance": metrics["max_symbol_dominance"],

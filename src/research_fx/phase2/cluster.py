@@ -1,43 +1,58 @@
 import pandas as pd
 import numpy as np
-from sklearn.cluster import KMeans
+import hdbscan
 from sklearn.metrics import silhouette_score
 from research_fx.phase2.scaling import FEATURE_COLS
 
-def apply_pooled_kmeans(df: pd.DataFrame, k_min: int = 3, k_max: int = 8) -> tuple[pd.DataFrame, int, float]:
+def apply_pooled_hdbscan(df: pd.DataFrame, min_cluster_size: int = 40, min_samples: int = 10) -> tuple[pd.DataFrame, int, float]:
     """
-    Applies K-Means on the POOLED dataset and selects the best K via Silhouette.
-    Returns: (dataframe with cluster_id, best_k, best_silhouette)
+    Applies HDBSCAN on the POOLED dataset with strict guards.
     """
     out = df.copy()
     scaled_cols = [f"{c}_scaled" for c in FEATURE_COLS]
     X = out[scaled_cols].to_numpy(dtype=np.float64)
     
-    best_k = k_min
-    best_sil = -1.0
+    # 1. Fit HDBSCAN
+    model = hdbscan.HDBSCAN(
+        min_cluster_size=min_cluster_size,
+        min_samples=min_samples,
+        metric='euclidean',
+        core_dist_n_jobs=-1,
+        prediction_data=True
+    )
+    labels = model.fit_predict(X)
     
-    # 1. Search for the best K
-    for k in range(k_min, k_max + 1):
-        km = KMeans(n_clusters=k, random_state=42, n_init=10)
-        labels = km.fit_predict(X)
-        sil = silhouette_score(X, labels)
-        print(f"  Tested K={k}, Silhouette={sil:.4f}")
+    # --- THE HARD GUARDS ---
+    # Guard 1: Confirm HDBSCAN, not K-Means
+    assert "HDBSCAN" in str(type(model)), f"WRONG ALGO: {type(model).__name__}"
+    
+    # Guard 2: Confirm pooled sample size
+    assert len(X) > 8000, f"Sample size {len(X)} too small — pooled should be ~8600"
+    
+    # Guard 3: Confirm noise exists (HDBSCAN on real data WILL have noise)
+    noise_pct = (labels == -1).mean()
+    assert 0.02 <= noise_pct <= 0.40, f"noise_pct={noise_pct:.3f} outside 2-40% — algo is wrong"
+    
+    # Guard 4: Confirm clusters have DIFFERENT symbol proportions
+    for cid in np.unique(labels[labels >= 0]):
+        prop = (out.loc[labels == cid, "symbol"].value_counts(normalize=True)).max()
+        assert prop < 0.60, f"Cluster {cid} dominated by one symbol: {prop:.2f}"
         
-        if sil > best_sil:
-            best_sil = sil
-            best_k = k
-            
-    # 2. Apply the final model
-    final_km = KMeans(n_clusters=best_k, random_state=42, n_init=10)
-    labels = final_km.fit_predict(X)
-    out["cluster_id"] = labels.astype(np.int8)
-    
-    # 3. Anti-Incongruous Assertions (The Bouncers)
-    assert "KMeans" in str(type(final_km)), f"WRONG ALGO: {type(final_km)}"
-    n_clusters = len(np.unique(labels))
+    # Guard 5: Cluster count
+    n_clusters = len(np.unique(labels[labels >= 0]))
     assert n_clusters >= 3, f"Fewer than 3 clusters found (got {n_clusters})"
     
-    return out, best_k, best_sil
+    # Assign labels
+    out["cluster_id"] = labels.astype(np.int8)
+    
+    # Calculate Silhouette (excluding noise for the score)
+    mask = labels >= 0
+    if len(np.unique(labels[mask])) > 1:
+        sil = silhouette_score(X[mask], labels[mask])
+    else:
+        sil = 0.0
+        
+    return out, n_clusters, sil
 
 def evaluate_clusters(df: pd.DataFrame) -> dict:
     """Calculates the gates required by the blueprint."""
@@ -45,19 +60,22 @@ def evaluate_clusters(df: pd.DataFrame) -> dict:
     X = df[scaled_cols].to_numpy(dtype=np.float64)
     labels = df["cluster_id"].to_numpy()
     
-    # 1. Silhouette
-    sil = silhouette_score(X, labels)
+    mask = labels >= 0
+    if len(np.unique(labels[mask])) > 1:
+        sil = silhouette_score(X[mask], labels[mask])
+    else:
+        sil = 0.0
         
-    # 2. Noise % (K-Means has no -1 noise, so this is always 0.0)
-    noise_pct = 0.0
+    noise_pct = (labels == -1).mean()
     
-    # 3. Max Symbol Dominance
     max_dominance = 0.0
-    for cid, grp in df.groupby("cluster_id"):
-        counts = grp["symbol"].value_counts(normalize=True)
-        if len(counts) > 0:
-            max_dominance = max(max_dominance, counts.iloc[0])
-            
+    if mask.any():
+        clustered_df = df[mask]
+        for cid, grp in clustered_df.groupby("cluster_id"):
+            counts = grp["symbol"].value_counts(normalize=True)
+            if len(counts) > 0:
+                max_dominance = max(max_dominance, counts.iloc[0])
+                
     return {
         "silhouette": float(sil),
         "noise_pct": float(noise_pct),
