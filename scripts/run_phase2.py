@@ -34,19 +34,16 @@ def main():
     # 4. Generate Truth Log
     generate_truth_report(clustered_df, n_clusters, sil, output_dir)
     
-    # 5. Evaluate Gates
+    # 5. Evaluate Gates (Path A: strict 0.15 gate, but no crash)
     metrics = evaluate_clusters(clustered_df, n_components=n_components)
     
-    gates_passed = True
+    gate_status = "PASS"
     if metrics["silhouette"] < 0.15:
-        print(f"❌ GATE FAIL: Silhouette {metrics['silhouette']:.3f} < 0.15")
-        gates_passed = False
+        gate_status = "FAIL (Silhouette < 0.15)"
     if metrics["noise_pct"] > 0.40:
-        print(f"❌ GATE FAIL: Ambiguity {metrics['noise_pct']:.1%} > 40%")
-        gates_passed = False
+        gate_status = "FAIL (Ambiguity > 40%)"
     if metrics["max_symbol_dominance"] > 0.60:
-        print(f"❌ GATE FAIL: Symbol dominance {metrics['max_symbol_dominance']:.1%} > 60%")
-        gates_passed = False
+        gate_status = "FAIL (Symbol Dominance > 60%)"
         
     # 6. Save Outputs
     report = pd.DataFrame([{
@@ -54,17 +51,20 @@ def main():
         "silhouette": metrics["silhouette"],
         "noise_pct": metrics["noise_pct"],
         "max_symbol_dominance": metrics["max_symbol_dominance"],
-        "gate_status": "PASS" if gates_passed else "FAIL"
+        "gate_status": gate_status
     }])
     report.to_csv(output_dir / "phase2_validation.csv", index=False)
     
-    if gates_passed:
-        clustered_df.to_parquet(output_dir / "features_clustered.parquet", index=False)
-        generate_cluster_report(clustered_df, output_dir)
+    # WE ALWAYS SAVE NOW. Phase 3 needs the soft probabilities.
+    clustered_df.to_parquet(output_dir / "features_clustered.parquet", index=False)
+    generate_cluster_report(clustered_df, output_dir)
+    
+    if gate_status == "PASS":
         print(f"✅ ALL GATES PASSED. Outputs saved to {output_dir}")
     else:
-        print(f"🛑 GATES FAILED. See {output_dir}/phase2_validation.csv and hdbscan_truth_report.log")
-        raise RuntimeError("Phase 2 gates failed. Do not proceed to Phase 3.")
+        print(f"🟡 PHASE 2 COMPLETED WITH FORMAL GATE FAILURE: {gate_status}")
+        print(f"⚠️ Proceeding to Phase 3 with soft cluster probabilities as per Path A.")
+        print(f"📁 Outputs saved to {output_dir}")
 
 if __name__ == "__main__":
     main()

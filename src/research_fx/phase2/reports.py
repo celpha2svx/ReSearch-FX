@@ -27,25 +27,24 @@ def generate_cluster_report(df: pd.DataFrame, out_dir: Path):
     print(f"📊 Cluster reports saved to {out_dir}")
 
 def generate_truth_report(df: pd.DataFrame, n_clusters: int, sil: float, out_dir: Path):
-    """Generates the HDBSCAN diagnostic log."""
+    """Generates the model diagnostic log without lying about the algorithm."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / "hdbscan_truth_report.log"
+    log_path = out_dir / "phase2_truth_report.log"
     
     noise_count = (df['cluster_id'] == -1).sum()
     noise_pct = (noise_count / len(df)) * 100
     
     lines = [
-        "--- HDBSCAN TRUTH REPORT ---",
-        "Model: HDBSCAN",
+        "--- PHASE 2 TRUTH REPORT ---",
+        "Model: Gaussian Mixture Model (GMM)",
         f"Sample rows: {len(df)}",
         f"Clusters found: {n_clusters}",
-        f"Noise: {noise_count} ({noise_pct:.1f}%)",
+        f"Ambiguity (Noise): {noise_count} ({noise_pct:.1f}%)",
         f"Silhouette: {sil:.4f}",
         "\nPer-symbol row counts:",
         df['symbol'].value_counts().to_string(),
         "----------------------------\n"
     ]
     
-    log_text = "\n".join(lines)
-    log_path.write_text(log_text, encoding="utf-8")
+    log_path.write_text("\n".join(lines), encoding="utf-8")
     print(f"📝 Truth report saved to {log_path}")

@@ -7,6 +7,7 @@ from research_fx.phase2.scaling import FEATURE_COLS
 def apply_pooled_gmm(df: pd.DataFrame, n_components: int = 6, k_min: int = 3, k_max: int = 8) -> tuple[pd.DataFrame, int, float]:
     """
     Applies GMM on the PCA space. Uses BIC to find the best K.
+    Outputs soft probabilities for Phase 3.
     """
     out = df.copy()
     pca_cols = [f"pca_{i}" for i in range(n_components)]
@@ -36,17 +37,20 @@ def apply_pooled_gmm(df: pd.DataFrame, n_components: int = 6, k_min: int = 3, k_
     max_probs = probs.max(axis=1)
     labels = probs.argmax(axis=1).astype(np.int8)
     
-    # 3. Apply Ambiguity Threshold (Our "Noise" equivalent)
-    # If the model is less than 60% sure, we call it ambiguous (-1)
+    # 3. Add probability columns for Phase 3 (Soft Clustering)
+    for i in range(best_k):
+        out[f"prob_cluster_{i}"] = probs[:, i]
+        
+    # 4. Apply Ambiguity Threshold (Our "Noise" equivalent)
     labels[max_probs < 0.60] = -1
     out["cluster_id"] = labels
     
-    # 4. Guards
+    # 5. Guards
     assert "GaussianMixture" in str(type(best_model)), f"WRONG ALGO: {type(best_model).__name__}"
     n_clusters = len(np.unique(labels[labels >= 0]))
     assert n_clusters >= 3, f"Fewer than 3 clusters found (got {n_clusters})"
     
-    # 5. Calculate silhouette on non-noise points
+    # 6. Calculate silhouette on non-noise points
     mask = labels >= 0
     if len(np.unique(labels[mask])) > 1:
         sil = silhouette_score(X[mask], labels[mask])
