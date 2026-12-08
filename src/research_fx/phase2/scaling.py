@@ -1,8 +1,8 @@
 import pandas as pd
 import numpy as np
 from sklearn.preprocessing import RobustScaler
+from sklearn.decomposition import PCA
 
-# The exact 22 features we built in Phase 1
 FEATURE_COLS = [
     "body_pct", "body_ratio", "upper_wick_ratio", "lower_wick_ratio",
     "close_position", "range_atr", "gap_atr",
@@ -13,28 +13,33 @@ FEATURE_COLS = [
 ]
 
 def scale_features(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Applies RobustScaler to the 22 features.
-    Drops NaN rows (which are strictly the warm-up period) before scaling.
-    """
     out = df.copy()
-    
-    # 1. Drop warm-up NaNs (Phase 1 guarantees NaNs are only at the start)
-    # We only drop rows where the core features are NaN, leaving targets intact for Phase 3
-    initial_len = len(out)
     out = out.dropna(subset=FEATURE_COLS).reset_index(drop=True)
-    print(f"Dropped {initial_len - len(out)} warm-up NaN rows before scaling.")
-
-    # 2. Extract features
     X = out[FEATURE_COLS].to_numpy(dtype=np.float64)
-
-    # 3. Scale (Robust to outliers)
     scaler = RobustScaler()
     X_scaled = scaler.fit_transform(X)
-
-    # 4. Put scaled values back into the DataFrame
-    # We rename them to keep track, e.g., "body_pct_scaled"
     for i, col in enumerate(FEATURE_COLS):
         out[f"{col}_scaled"] = X_scaled[:, i]
-
     return out
+
+def apply_pca(df: pd.DataFrame, n_components: int = 6) -> tuple[pd.DataFrame, PCA]:
+    """
+    Reduces the 22 scaled features down to n_components using PCA.
+    Returns the dataframe with PCA columns and the PCA model.
+    """
+    out = df.copy()
+    scaled_cols = [f"{c}_scaled" for c in FEATURE_COLS]
+    X = out[scaled_cols].to_numpy(dtype=np.float64)
+    
+    print(f"Shape before PCA: {X.shape}")
+    pca = PCA(n_components=n_components, random_state=42)
+    X_pca = pca.fit_transform(X)
+    
+    # Put PCA components back into dataframe
+    for i in range(n_components):
+        out[f"pca_{i}"] = X_pca[:, i]
+        
+    print(f"Shape after PCA: {X_pca.shape}")
+    print(f"Explained variance ratio: {pca.explained_variance_ratio_.sum():.3f}")
+    
+    return out, pca
