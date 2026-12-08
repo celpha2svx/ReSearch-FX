@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 import pandas as pd
+import numpy as np
 
 from research_fx.paths import DIR_FEATURES
 from research_fx.phase3.memory import (
@@ -51,6 +52,27 @@ def main():
     h5 = test_h5_entropy(df)
     h5.to_csv(output_dir / "phase3_h5_entropy.csv", index=False)
     
+    # --- V1 SHUFFLE TEST ---
+    print("\nRunning V1 (Shuffle Test)...")
+    shuffled_df = df.copy()
+    prob_cols = [c for c in shuffled_df.columns if c.startswith("prob_cluster_")]
+    for col in prob_cols:
+        shuffled_df[col] = np.random.permutation(shuffled_df[col].values)
+    
+    # We only test H1 on the shuffled data. If it passes, our test is broken.
+    h1_shuffle = test_h1_direction(shuffled_df)
+    shuffle_passes = h1_shuffle["gate_pass"].sum()
+    
+    print(f"V1 Shuffle Test: {shuffle_passes} passes out of {len(h1_shuffle)} tests. (Expected: 0)")
+    
+    v_report = pd.DataFrame([{
+        "test": "V1_Shuffle",
+        "passes": shuffle_passes,
+        "expected": 0,
+        "status": "PASS" if shuffle_passes == 0 else "FAIL"
+    }])
+    v_report.to_csv(output_dir / "phase3_validation.csv", index=False)
+    
     # Summary
     print("\n--- PHASE 3 SUMMARY ---")
     print(f"H1 (Direction) Passes: {h1['gate_pass'].sum()} / {len(h1)} tests")
@@ -58,6 +80,7 @@ def main():
     print(f"H3 (Timing) Passes: {h3['gate_pass'].sum()} / {len(h3)} tests")
     print(f"H4 (Shape) Passes: {h4['gate_pass'].sum()} / {len(h4)} tests")
     print(f"H5 (Entropy) Pass: {h5['gate_pass'].sum() == 1}")
+    print(f"V1 (Shuffle) Status: {v_report['status'].iloc[0]}")
     
     print(f"✅ Phase 3 Complete. Outputs saved to {output_dir}")
 
