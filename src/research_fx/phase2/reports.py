@@ -2,11 +2,7 @@ import pandas as pd
 from pathlib import Path
 
 def generate_cluster_report(df: pd.DataFrame, out_dir: Path):
-    """
-    Generates:
-    1. cluster_distribution.csv (How many weeks per cluster, per symbol)
-    2. cluster_centroids.csv (The average feature value for each cluster)
-    """
+    """Generates cluster distribution and centroids."""
     out_dir.mkdir(parents=True, exist_ok=True)
     
     # 1. Cluster Distribution
@@ -23,13 +19,33 @@ def generate_cluster_report(df: pd.DataFrame, out_dir: Path):
             })
     pd.DataFrame(dist_rows).to_csv(out_dir / "cluster_distribution.csv", index=False)
     
-    # 2. Cluster Centroids (The "Profile" of each cluster)
-    # We use the UNSCALED features to make it readable
+    # 2. Cluster Centroids
     from research_fx.phase2.scaling import FEATURE_COLS
-    
-    # We need to group by both symbol and cluster to see how EURUSD's Cluster 0 compares to XAUUSD's Cluster 0
-    # But for a global view, let's just group by symbol and cluster_id
     centroids = df.groupby(["symbol", "cluster_id"])[FEATURE_COLS].mean().reset_index()
     centroids.to_csv(out_dir / "cluster_centroids.csv", index=False)
     
-    print(f"📊 Reports saved to {out_dir}")
+    print(f"📊 Cluster reports saved to {out_dir}")
+
+def generate_truth_report(df: pd.DataFrame, n_clusters: int, sil: float, out_dir: Path):
+    """Generates the HDBSCAN diagnostic log."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "hdbscan_truth_report.log"
+    
+    noise_count = (df['cluster_id'] == -1).sum()
+    noise_pct = (noise_count / len(df)) * 100
+    
+    lines = [
+        "--- HDBSCAN TRUTH REPORT ---",
+        "Model: HDBSCAN",
+        f"Sample rows: {len(df)}",
+        f"Clusters found: {n_clusters}",
+        f"Noise: {noise_count} ({noise_pct:.1f}%)",
+        f"Silhouette: {sil:.4f}",
+        "\nPer-symbol row counts:",
+        df['symbol'].value_counts().to_string(),
+        "----------------------------\n"
+    ]
+    
+    log_text = "\n".join(lines)
+    log_path.write_text(log_text, encoding="utf-8")
+    print(f"📝 Truth report saved to {log_path}")
